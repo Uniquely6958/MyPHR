@@ -1,0 +1,16 @@
+services:
+  myphr:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ADDR: ":8080"
+      DATA_DIR: /data
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      PHR_ENCRYPTION_KEY: "${PHR_ENCRYPTION_KEY:?Set PHR_ENCRYPTION_KEY in your environment}"
+    volumes:
+      - myphr-data:/data
+    restart: unless-stopped
+
+volumes:
+  myphr-data:
