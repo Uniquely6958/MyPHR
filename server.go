@@ -17,15 +17,23 @@ import (
 )
 
 type Server struct {
-	store *Store
+	store               *Store
+	registrationEnabled bool
 }
 
-func NewServer(store *Store) *Server { return &Server{store: store} }
+func NewServer(store *Store, registrationEnabled ...bool) *Server {
+	enabled := true
+	if len(registrationEnabled) > 0 {
+		enabled = registrationEnabled[0]
+	}
+	return &Server{store: store, registrationEnabled: enabled}
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.home)
 	mux.HandleFunc("/api/register", s.register)
+	mux.HandleFunc("/api/config", s.config)
 	mux.HandleFunc("/api/login", s.login)
 	mux.HandleFunc("/api/logout", s.logout)
 	mux.HandleFunc("/api/me", s.me)
@@ -79,8 +87,20 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 //go:embed web/index.html
 var indexHTML []byte
 
+func (s *Server) config(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"registration_enabled": s.registrationEnabled})
+}
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost { methodNotAllowed(w); return }
+	if !s.registrationEnabled {
+		http.Error(w, "account registration is disabled", http.StatusForbidden)
+		return
+	}
 	var in struct { Name string `json:"name"`; Username string `json:"username"`; Password string `json:"password"` }
 	if err := readJSON(w, r, &in); err != nil { badRequest(w, err); return }
 	in.Name, in.Username = cleanText(in.Name, 120), strings.ToLower(cleanText(in.Username, 80))
@@ -123,7 +143,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost { methodNotAllowed(w); return }
-	session, ok := s.session(w, r, true)
+	_, ok := s.session(w, r, true)
 	if !ok { unauthorized(w); return }
 	if err := s.store.update(func(db *Database) error { delete(db.Sessions, sessionToken(r)); return nil }); err != nil { serverError(w, err); return }
 	http.SetCookie(w, &http.Cookie{Name:"myphr_session", Value:"", Path:"/", HttpOnly:true, Secure:secureRequest(r), SameSite:http.SameSiteStrictMode, MaxAge:-1})
@@ -152,7 +172,7 @@ func (s *Server) problems(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		active := r.URL.Query().Get("archived") != "true"
-		var result []Problem
+		result := make([]Problem, 0)
 		_ = s.store.view(func(db Database) error { for _, p := range db.Problems { if p.UserID == session.UserID && p.Resolved != active { result=append(result,p) } }; sort.Slice(result,func(i,j int)bool{return result[i].CreatedAt.After(result[j].CreatedAt)}); return nil })
 		writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
@@ -190,7 +210,7 @@ func (s *Server) visits(w http.ResponseWriter,r *http.Request) {
 	session,ok:=s.session(w,r,r.Method!=http.MethodGet);if !ok{unauthorized(w);return}
 	switch r.Method{
 	case http.MethodGet:
-		var result []Visit;_ = s.store.view(func(db Database)error{for _,v:=range db.Visits{if v.UserID==session.UserID{result=append(result,v)}};sort.Slice(result,func(i,j int)bool{return result[i].At.After(result[j].At)});return nil});writeJSON(w,http.StatusOK,result)
+		result:=make([]Visit,0);_ = s.store.view(func(db Database)error{for _,v:=range db.Visits{if v.UserID==session.UserID{result=append(result,v)}};sort.Slice(result,func(i,j int)bool{return result[i].At.After(result[j].At)});return nil});writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
 		var v Visit;if err:=readJSON(w,r,&v);err!=nil{badRequest(w,err);return}
 		v.Doctor=cleanText(v.Doctor,160);if err:=required(v.Doctor,"doctor");err!=nil{badRequest(w,err);return};if v.At.IsZero(){v.At=time.Now().UTC()}
@@ -227,7 +247,7 @@ func (s *Server) tests(w http.ResponseWriter,r *http.Request) {
 	session,ok:=s.session(w,r,r.Method!=http.MethodGet);if !ok{unauthorized(w);return}
 	switch r.Method{
 	case http.MethodGet:
-		var result []Test;_ = s.store.view(func(db Database)error{for _,t:=range db.Tests{if t.UserID==session.UserID{result=append(result,t)}};sort.Slice(result,func(i,j int)bool{return result[i].At.After(result[j].At)});return nil});writeJSON(w,http.StatusOK,result)
+		result:=make([]Test,0);_ = s.store.view(func(db Database)error{for _,t:=range db.Tests{if t.UserID==session.UserID{result=append(result,t)}};sort.Slice(result,func(i,j int)bool{return result[i].At.After(result[j].At)});return nil});writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
 		var t Test;if err:=readJSON(w,r,&t);err!=nil{badRequest(w,err);return};t.Name=cleanText(t.Name,160);if err:=required(t.Name,"test name");err!=nil{badRequest(w,err);return};if t.At.IsZero(){t.At=time.Now().UTC()}
 		if len(t.Values)==0||len(t.Values)>300{badRequest(w,fmt.Errorf("a test must have between 1 and 300 parameters"));return}
@@ -248,7 +268,7 @@ func (s *Server) medicines(w http.ResponseWriter,r *http.Request) {
 	session,ok:=s.session(w,r,r.Method!=http.MethodGet);if !ok{unauthorized(w);return}
 	switch r.Method{
 	case http.MethodGet:
-		var result []Medicine;_ = s.store.view(func(db Database)error{for _,m:=range db.Medicines{if m.UserID==session.UserID{m.Count=medicineCount(m.Schedules);result=append(result,m)}};return nil});writeJSON(w,http.StatusOK,result)
+		result:=make([]Medicine,0);_ = s.store.view(func(db Database)error{for _,m:=range db.Medicines{if m.UserID==session.UserID{m.Count=medicineCount(m.Schedules);result=append(result,m)}};return nil});writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
 		var m Medicine;if err:=readJSON(w,r,&m);err!=nil{badRequest(w,err);return};m.Name=cleanText(m.Name,160);if err:=required(m.Name,"medicine name");err!=nil{badRequest(w,err);return};if len(m.Schedules)==0||len(m.Schedules)>32{badRequest(w,fmt.Errorf("a medicine needs between 1 and 32 schedules"));return}
 		for _,sc:=range m.Schedules{
@@ -272,7 +292,7 @@ func (s *Server) calendar(w http.ResponseWriter,r *http.Request) {
 	from,err:=time.Parse("2006-01-02",r.URL.Query().Get("from"));if err!=nil{from=time.Now().UTC().Truncate(24*time.Hour)}
 	to,err:=time.Parse("2006-01-02",r.URL.Query().Get("to"));if err!=nil{to=from.AddDate(0,0,7)}
 	if to.Before(from)||to.Sub(from)>366*24*time.Hour{badRequest(w,fmt.Errorf("calendar range must be at most one year"));return}
-	var events []map[string]any
+	events := make([]map[string]any, 0)
 	err=s.store.view(func(db Database)error{
 		for _,v:=range db.Visits{if v.UserID==session.UserID&&!v.At.Before(from)&&v.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"appointment","at":v.At,"title":v.Doctor,"id":v.ID})}}
 		for _,t:=range db.Tests{if t.UserID==session.UserID&&!t.At.Before(from)&&t.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"test","at":t.At,"title":t.Name,"id":t.ID})}}
@@ -286,7 +306,7 @@ func (s *Server) shares(w http.ResponseWriter,r *http.Request) {
 	session,ok:=s.session(w,r,r.Method!=http.MethodGet);if !ok{unauthorized(w);return}
 	switch r.Method {
 	case http.MethodGet:
-		var result []map[string]any;_ = s.store.view(func(db Database)error{for _,sh:=range db.Shares{if sh.OwnerID==session.UserID||sh.ViewerID==session.UserID{other:=db.Users[sh.OwnerID];if sh.OwnerID==session.UserID{other=db.Users[sh.ViewerID]};result=append(result,map[string]any{"share":sh,"user":publicUser(other,"")})}};return nil});writeJSON(w,http.StatusOK,result)
+		result:=make([]map[string]any,0);_ = s.store.view(func(db Database)error{for _,sh:=range db.Shares{if sh.OwnerID==session.UserID||sh.ViewerID==session.UserID{other:=db.Users[sh.OwnerID];if sh.OwnerID==session.UserID{other=db.Users[sh.ViewerID]};result=append(result,map[string]any{"share":sh,"user":publicUser(other,"")})}};return nil});writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
 		var in struct{PublicID string `json:"public_id"`};if err:=readJSON(w,r,&in);err!=nil{badRequest(w,err);return};if in.PublicID==session.UserID{badRequest(w,fmt.Errorf("cannot request your own records"));return}
 		id,err:=newUUID();if err!=nil{serverError(w,err);return};share:=Share{ID:id,OwnerID:in.PublicID,ViewerID:session.UserID,Status:"pending",CreatedAt:time.Now().UTC()}
@@ -316,10 +336,10 @@ func (s *Server) sharedRecords(w http.ResponseWriter,r *http.Request) {
 		for _,sh:=range db.Shares{if sh.OwnerID==ownerID&&sh.ViewerID==session.UserID&&sh.Status=="accepted"{allowed=true;break}}
 		if !allowed{return errForbidden}
 		switch kind{
-		case "problems":var out []Problem;for _,p:=range db.Problems{if p.UserID==ownerID{out=append(out,p)}};result=out
-		case "visits":var out []Visit;for _,v:=range db.Visits{if v.UserID==ownerID{out=append(out,v)}};result=out
-		case "tests":var out []Test;for _,v:=range db.Tests{if v.UserID==ownerID{out=append(out,v)}};result=out
-		case "medicines":var out []Medicine;for _,v:=range db.Medicines{if v.UserID==ownerID{out=append(out,v)}};result=out
+		case "problems":out:=make([]Problem,0);for _,p:=range db.Problems{if p.UserID==ownerID{out=append(out,p)}};result=out
+		case "visits":out:=make([]Visit,0);for _,v:=range db.Visits{if v.UserID==ownerID{out=append(out,v)}};result=out
+		case "tests":out:=make([]Test,0);for _,v:=range db.Tests{if v.UserID==ownerID{out=append(out,v)}};result=out
+		case "medicines":out:=make([]Medicine,0);for _,v:=range db.Medicines{if v.UserID==ownerID{out=append(out,v)}};result=out
 		default:return errNotFound
 		}
 		return nil

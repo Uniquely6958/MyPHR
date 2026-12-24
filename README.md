@@ -13,9 +13,11 @@ docker compose up --build
 
 Use `podman compose` in place of `docker compose` where available. Open <http://localhost:8080>. Keep the exact key outside the container and back it up separately from the encrypted data volume. If the key is lost, the records cannot be recovered. The first account can be created through the registration form; additional accounts may also register.
 
+Set `ALLOW_REGISTRATION=false` in the environment (or in your Compose `.env`) to hide account creation and reject registration requests. It defaults to `true`. Existing users can still sign in when registration is disabled.
+
 ## Run bare metal
 
-Install a currently supported Go release (the module requires Go 1.23 or later), generate and export a key as above, then:
+Install a currently supported Go release (the module requires Go 1.22 or later), generate and export a key as above, then:
 
 ```sh
 go build -o myphr .

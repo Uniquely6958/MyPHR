@@ -74,17 +74,17 @@ func TestScheduleWeeklySelectedDaysAndCount(t *testing.T) {
 	if !scheduleOn(schedule, start) || !scheduleOn(schedule, start.AddDate(0, 0, 2)) {
 		t.Fatal("expected selected days in the first week to be scheduled")
 	}
-
-	func TestPasswordHashMatchesPBKDF2HMACSHA256(t *testing.T) {
-		const want = "66fb3eadeac9a027142642b593359613d587ca1be360b8b53d84eda5c784574e"
-		if got := passwordHash("password", []byte("salt")); got != want {
-			t.Fatalf("passwordHash() = %s, want %s", got, want)
-		}
-	}
 	if scheduleOn(schedule, start.AddDate(0, 0, 1)) || scheduleOn(schedule, start.AddDate(0, 0, 7)) {
 		t.Fatal("unexpected day in weekly schedule")
 	}
 	if got := medicineCount([]Schedule{schedule}); got != 5 {
 		t.Fatalf("medicineCount() = %d, want 5", got)
+	}
+}
+
+func TestPasswordHashMatchesPBKDF2HMACSHA256(t *testing.T) {
+	const want = "66fb3eadeac9a027142642b593359613d587ca1be360b8b53d84eda5c784574e"
+	if got := passwordHash("password", []byte("salt")); got != want {
+		t.Fatalf("passwordHash() = %s, want %s", got, want)
 	}
 }

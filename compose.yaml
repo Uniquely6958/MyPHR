@@ -6,6 +6,7 @@ services:
     environment:
       ADDR: ":8080"
       DATA_DIR: /data
+      ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       PHR_ENCRYPTION_KEY: "${PHR_ENCRYPTION_KEY:?Set PHR_ENCRYPTION_KEY in your environment}"
     volumes:

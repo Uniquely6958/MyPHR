@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,7 +31,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	server := NewServer(store)
+	registrationEnabled, err := strconv.ParseBool(env("ALLOW_REGISTRATION", "true"))
+	if err != nil {
+		log.Fatal("ALLOW_REGISTRATION must be true or false")
+	}
+	server := NewServer(store, registrationEnabled)
 	httpServer := &http.Server{
 		Addr:              addr,
 		Handler:           server.Handler(),
