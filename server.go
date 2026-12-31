@@ -39,6 +39,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/me", s.me)
 	mux.HandleFunc("/api/problems", s.problems)
 	mux.HandleFunc("/api/problems/", s.problem)
+	mux.HandleFunc("/api/doctors", s.doctors)
+	mux.HandleFunc("/api/doctors/", s.doctor)
 	mux.HandleFunc("/api/visits", s.visits)
 	mux.HandleFunc("/api/visits/", s.visit)
 	mux.HandleFunc("/api/tests", s.tests)
@@ -206,6 +208,48 @@ func (s *Server) problem(w http.ResponseWriter,r *http.Request) {
 	}
 }
 
+func (s *Server) doctors(w http.ResponseWriter,r *http.Request) {
+	session,ok:=s.session(w,r,r.Method!=http.MethodGet);if !ok{unauthorized(w);return}
+	switch r.Method {
+	case http.MethodGet:
+		result:=make([]Doctor,0)
+		_ = s.store.view(func(db Database)error{for _,d:=range db.Doctors{if d.UserID==session.UserID{result=append(result,d)}};sort.Slice(result,func(i,j int)bool{return strings.ToLower(result[i].Name)<strings.ToLower(result[j].Name)});return nil})
+		writeJSON(w,http.StatusOK,result)
+	case http.MethodPost:
+		var d Doctor;if err:=readJSON(w,r,&d);err!=nil{badRequest(w,err);return}
+		d.Name=cleanText(d.Name,160);d.Address=cleanText(d.Address,400);d.Phone=cleanText(d.Phone,80)
+		if err:=required(d.Name,"doctor name");err!=nil{badRequest(w,err);return}
+		id,err:=newUUID();if err!=nil{serverError(w,err);return};d.ID=id;d.UserID=session.UserID
+		if err:=s.store.update(func(db *Database)error{db.Doctors[d.ID]=d;return nil});err!=nil{serverError(w,err);return}
+		writeJSON(w,http.StatusCreated,d)
+	default:methodNotAllowed(w)
+	}
+}
+
+func (s *Server) doctor(w http.ResponseWriter,r *http.Request) {
+	if r.Method!=http.MethodPost{methodNotAllowed(w);return}
+	session,ok:=s.session(w,r,true);if !ok{unauthorized(w);return}
+	id:=strings.TrimPrefix(r.URL.Path,"/api/doctors/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
+	var update Doctor;if err:=readJSON(w,r,&update);err!=nil{badRequest(w,err);return}
+	update.Name=cleanText(update.Name,160);update.Address=cleanText(update.Address,400);update.Phone=cleanText(update.Phone,80)
+	if err:=required(update.Name,"doctor name");err!=nil{badRequest(w,err);return}
+	var saved Doctor
+	err:=s.store.update(func(db *Database)error{
+		current,ok:=db.Doctors[id];if !ok||current.UserID!=session.UserID{return errNotFound}
+		oldName:=current.Name
+		current.Name,current.Address,current.Phone=update.Name,update.Address,update.Phone
+		db.Doctors[id]=current;saved=current
+		for visitID,v:=range db.Visits{
+			if v.UserID==session.UserID&&(v.DoctorID==id||(v.DoctorID==""&&strings.EqualFold(v.Doctor,oldName))){
+				v.DoctorID=id;v.Doctor=current.Name;db.Visits[visitID]=v
+			}
+		}
+		return nil
+	})
+	if err==errNotFound{notFound(w);return};if err!=nil{serverError(w,err);return}
+	writeJSON(w,http.StatusOK,saved)
+}
+
 func (s *Server) visits(w http.ResponseWriter,r *http.Request) {
 	session,ok:=s.session(w,r,r.Method!=http.MethodGet);if !ok{unauthorized(w);return}
 	switch r.Method{
@@ -213,11 +257,17 @@ func (s *Server) visits(w http.ResponseWriter,r *http.Request) {
 		result:=make([]Visit,0);_ = s.store.view(func(db Database)error{for _,v:=range db.Visits{if v.UserID==session.UserID{result=append(result,v)}};sort.Slice(result,func(i,j int)bool{return result[i].At.After(result[j].At)});return nil});writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
 		var v Visit;if err:=readJSON(w,r,&v);err!=nil{badRequest(w,err);return}
-		v.Doctor=cleanText(v.Doctor,160);if err:=required(v.Doctor,"doctor");err!=nil{badRequest(w,err);return};if v.At.IsZero(){v.At=time.Now().UTC()}
+		v.Doctor=cleanText(v.Doctor,160);v.DoctorID=cleanText(v.DoctorID,80)
+		if v.At.IsZero(){v.At=time.Now().UTC()}
 		if len(v.ProblemIDs)>100||len(v.Questions)>100{badRequest(w,fmt.Errorf("visits can include at most 100 related problems and 100 questions"));return}
 		v.Notes=cleanText(v.Notes,6000);for i:=range v.Questions{v.Questions[i].Text=cleanText(v.Questions[i].Text,500);v.Questions[i].Answer=cleanText(v.Questions[i].Answer,2000)}
 		id,err:=newUUID();if err!=nil{serverError(w,err);return};v.ID=id;v.UserID=session.UserID
-		err=s.store.update(func(db *Database)error{for _,pid:=range v.ProblemIDs{p,ok:=db.Problems[pid];if !ok||p.UserID!=session.UserID{return fmt.Errorf("problem %s is not yours",pid)}};db.Visits[id]=v;return nil})
+		err=s.store.update(func(db *Database)error{
+			if v.DoctorID!=""{d,ok:=db.Doctors[v.DoctorID];if !ok||d.UserID!=session.UserID{return fmt.Errorf("doctor is not yours")};v.Doctor=d.Name
+			}else if err:=required(v.Doctor,"doctor");err!=nil{return err}
+			for _,pid:=range v.ProblemIDs{p,ok:=db.Problems[pid];if !ok||p.UserID!=session.UserID{return fmt.Errorf("problem %s is not yours",pid)}}
+			db.Visits[id]=v;return nil
+		})
 		if err!=nil{badRequest(w,err);return};writeJSON(w,http.StatusCreated,v)
 	default:methodNotAllowed(w)
 	}

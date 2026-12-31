@@ -30,7 +30,7 @@ The database is written to `DATA_DIR/records.enc`, encrypted with AES-256-GCM, u
 
 - Account registration/login, random UUID share IDs, request/accept/reject/revoke sharing, and read-only access to accepted records.
 - Active and archived problems with tags and timestamped symptom updates.
-- Doctor visits with questions/answers, notes, scheduled dates, and links to problems; doctor-specific visit history.
+- Doctor profiles with editable contact details, visits linked to a doctor and problems, and doctor-specific visit history.
 - Tests with one-to-three-level parameter paths, values, units, reference ranges, and problem/visit associations.
 - Medicines with a repeat schedule, dose times, date range, weekly weekdays or monthly dates, and a computed total number of scheduled doses.
 - Calendar events for visits, tests, and medicine schedules, with selectable date ranges and category filters.

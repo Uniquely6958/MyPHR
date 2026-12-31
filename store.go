@@ -53,7 +53,7 @@ func NewStore(path string, key []byte) (*Store, error) {
 func emptyDatabase() Database {
 	return Database{
 		Users: make(map[string]User), Sessions: make(map[string]Session),
-		Problems: make(map[string]Problem), Visits: make(map[string]Visit),
+		Problems: make(map[string]Problem), Doctors: make(map[string]Doctor), Visits: make(map[string]Visit),
 		Tests: make(map[string]Test), Medicines: make(map[string]Medicine),
 		Shares: make(map[string]Share),
 	}
@@ -64,6 +64,7 @@ func normalizeDatabase(db *Database) {
 	if db.Users == nil { db.Users = defaults.Users }
 	if db.Sessions == nil { db.Sessions = defaults.Sessions }
 	if db.Problems == nil { db.Problems = defaults.Problems }
+	if db.Doctors == nil { db.Doctors = defaults.Doctors }
 	if db.Visits == nil { db.Visits = defaults.Visits }
 	if db.Tests == nil { db.Tests = defaults.Tests }
 	if db.Medicines == nil { db.Medicines = defaults.Medicines }

@@ -6,6 +6,7 @@ type Database struct {
 	Users     map[string]User     `json:"users"`
 	Sessions  map[string]Session  `json:"sessions"`
 	Problems  map[string]Problem  `json:"problems"`
+	Doctors   map[string]Doctor   `json:"doctors"`
 	Visits    map[string]Visit    `json:"visits"`
 	Tests     map[string]Test     `json:"tests"`
 	Medicines map[string]Medicine `json:"medicines"`
@@ -42,9 +43,18 @@ type ProblemEntry struct {
 	Text string    `json:"text"`
 }
 
+type Doctor struct {
+	ID      string `json:"id"`
+	UserID  string `json:"user_id"`
+	Name    string `json:"name"`
+	Address string `json:"address,omitempty"`
+	Phone   string `json:"phone,omitempty"`
+}
+
 type Visit struct {
 	ID         string     `json:"id"`
 	UserID     string     `json:"user_id"`
+	DoctorID   string     `json:"doctor_id,omitempty"`
 	Doctor     string     `json:"doctor"`
 	At         time.Time  `json:"at"`
 	ProblemIDs []string   `json:"problem_ids,omitempty"`
