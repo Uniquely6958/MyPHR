@@ -33,7 +33,7 @@ The database is written to `DATA_DIR/records.enc`, encrypted with AES-256-GCM, u
 - Doctor profiles with editable contact details, visits linked to a doctor and problems, and doctor-specific visit history.
 - Tests with one-to-three-level parameter paths, values, units, reference ranges, and problem/visit associations.
 - Medicines with a repeat schedule, dose times, date range, weekly weekdays or monthly dates, and a computed total number of scheduled doses.
-- Calendar events for visits, tests, and medicine schedules, with selectable date ranges and category filters.
+- Weekly and monthly calendar grids for doctor visits, scheduled tests, and medicine doses. Color-coded dots track upcoming, completed, and missed events; click an incomplete event to mark it completed.
 
 The `/api` endpoints use JSON and require an authenticated cookie. Mutating requests require the `X-CSRF-Token` returned at login/registration or by `/api/me`. The web UI obtains this automatically.
 

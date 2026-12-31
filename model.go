@@ -57,6 +57,7 @@ type Visit struct {
 	DoctorID   string     `json:"doctor_id,omitempty"`
 	Doctor     string     `json:"doctor"`
 	At         time.Time  `json:"at"`
+	Completed  bool       `json:"completed,omitempty"`
 	ProblemIDs []string   `json:"problem_ids,omitempty"`
 	Notes      string     `json:"notes,omitempty"`
 	Questions  []Question `json:"questions,omitempty"`
@@ -74,6 +75,7 @@ type Test struct {
 	ProblemID string          `json:"problem_id,omitempty"`
 	Name      string          `json:"name"`
 	At        time.Time       `json:"at"`
+	Completed bool            `json:"completed,omitempty"`
 	Values    []TestParameter `json:"values"`
 }
 
@@ -91,6 +93,7 @@ type Medicine struct {
 	Name      string     `json:"name"`
 	Count     int        `json:"count"`
 	Schedules []Schedule `json:"schedules"`
+	CompletedOccurrences []string `json:"completed_occurrences,omitempty"`
 }
 
 type Schedule struct {

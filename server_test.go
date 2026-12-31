@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEmptyProblemListsAreJSONArrays(t *testing.T) {
@@ -130,5 +131,84 @@ func TestDoctorProfilesAndVisitLinks(t *testing.T) {
 	}
 	if len(visits) != 1 || visits[0].DoctorID != doctor.ID || visits[0].Doctor != "Dr Updated" {
 		t.Fatalf("visits after doctor rename = %#v", visits)
+	}
+}
+
+func TestCalendarEventsCanBeCompleted(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "records.enc"), make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const userID = "user-id"
+	at := time.Date(2025, time.January, 1, 9, 0, 0, 0, time.UTC)
+	if err := store.update(func(db *Database) error {
+		db.Users[userID] = User{ID: userID, Name: "Test"}
+		db.Visits["visit-id"] = Visit{ID: "visit-id", UserID: userID, Doctor: "Dr Example", At: at}
+		db.Medicines["medicine-id"] = Medicine{
+			ID: "medicine-id", UserID: userID, Name: "Example medicine",
+			Schedules: []Schedule{{Dose: "1 tablet", Time: "09:00", Start: at, End: at, Every: "day", Interval: 1}},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(store)
+	sessionRecorder := httptest.NewRecorder()
+	if err := server.createSession(sessionRecorder, httptest.NewRequest(http.MethodGet, "/", nil), userID); err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := sessionRecorder.Result().Cookies()[0], sessionRecorder.Header().Get("X-CSRF-Token")
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.AddCookie(cookie)
+		if method != http.MethodGet {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		recorder := httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	recorder := request(http.MethodPost, "/api/tests", `{"name":"Scheduled lab","at":"2025-01-01T09:00:00Z","values":[]}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("POST /api/tests status = %d, want %d: %s", recorder.Code, http.StatusCreated, recorder.Body.String())
+	}
+	var scheduledTest Test
+	if err := json.Unmarshal(recorder.Body.Bytes(), &scheduledTest); err != nil {
+		t.Fatal(err)
+	}
+	if scheduledTest.Completed || scheduledTest.Values == nil {
+		t.Fatalf("scheduled test = %#v, want incomplete test with empty values", scheduledTest)
+	}
+
+	for path, body := range map[string]string{
+		"/api/visits/visit-id":          `{"completed":true}`,
+		"/api/tests/" + scheduledTest.ID: `{"completed":true}`,
+		"/api/medicines/medicine-id":    `{"date":"2025-01-01","schedule_index":0,"completed":true}`,
+	} {
+		recorder = request(http.MethodPost, path, body)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("POST %s status = %d, want %d: %s", path, recorder.Code, http.StatusOK, recorder.Body.String())
+		}
+	}
+
+	recorder = request(http.MethodGet, "/api/calendar?from=2025-01-01&to=2025-01-01", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /api/calendar status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	var events []struct {
+		Type      string `json:"type"`
+		Completed bool   `json:"completed"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("calendar events = %d, want 3", len(events))
+	}
+	for _, event := range events {
+		if !event.Completed {
+			t.Fatalf("calendar event %q was not marked completed", event.Type)
+		}
 	}
 }

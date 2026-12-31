@@ -44,7 +44,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/visits", s.visits)
 	mux.HandleFunc("/api/visits/", s.visit)
 	mux.HandleFunc("/api/tests", s.tests)
+	mux.HandleFunc("/api/tests/", s.test)
 	mux.HandleFunc("/api/medicines", s.medicines)
+	mux.HandleFunc("/api/medicines/", s.medicine)
 	mux.HandleFunc("/api/calendar", s.calendar)
 	mux.HandleFunc("/api/shares", s.shares)
 	mux.HandleFunc("/api/shares/", s.share)
@@ -277,9 +279,9 @@ func (s *Server) visit(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost{methodNotAllowed(w);return}
 	session,ok:=s.session(w,r,true);if !ok{unauthorized(w);return}
 	id:=strings.TrimPrefix(r.URL.Path,"/api/visits/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
-	var in struct{Notes *string `json:"notes"`;Questions *[]Question `json:"questions"`}
+	var in struct{Notes *string `json:"notes"`;Questions *[]Question `json:"questions"`;Completed *bool `json:"completed"`}
 	if err:=readJSON(w,r,&in);err!=nil{badRequest(w,err);return}
-	if in.Notes==nil&&in.Questions==nil{badRequest(w,fmt.Errorf("notes or questions are required"));return}
+	if in.Notes==nil&&in.Questions==nil&&in.Completed==nil{badRequest(w,fmt.Errorf("visit updates are required"));return}
 	if in.Notes!=nil{*in.Notes=cleanText(*in.Notes,6000)}
 	if in.Questions!=nil{for i:=range *in.Questions{(*in.Questions)[i].Text=cleanText((*in.Questions)[i].Text,500);(*in.Questions)[i].Answer=cleanText((*in.Questions)[i].Answer,2000)}}
 	var updated Visit
@@ -287,6 +289,7 @@ func (s *Server) visit(w http.ResponseWriter,r *http.Request) {
 		v,ok:=db.Visits[id];if !ok||v.UserID!=session.UserID{return errNotFound}
 		if in.Notes!=nil{v.Notes=*in.Notes}
 		if in.Questions!=nil{v.Questions=*in.Questions}
+		if in.Completed!=nil{v.Completed=*in.Completed}
 		db.Visits[id]=v;updated=v;return nil
 	})
 	if err!=nil{notFound(w);return}
@@ -300,18 +303,31 @@ func (s *Server) tests(w http.ResponseWriter,r *http.Request) {
 		result:=make([]Test,0);_ = s.store.view(func(db Database)error{for _,t:=range db.Tests{if t.UserID==session.UserID{result=append(result,t)}};sort.Slice(result,func(i,j int)bool{return result[i].At.After(result[j].At)});return nil});writeJSON(w,http.StatusOK,result)
 	case http.MethodPost:
 		var t Test;if err:=readJSON(w,r,&t);err!=nil{badRequest(w,err);return};t.Name=cleanText(t.Name,160);if err:=required(t.Name,"test name");err!=nil{badRequest(w,err);return};if t.At.IsZero(){t.At=time.Now().UTC()}
-		if len(t.Values)==0||len(t.Values)>300{badRequest(w,fmt.Errorf("a test must have between 1 and 300 parameters"));return}
+		if len(t.Values)>300{badRequest(w,fmt.Errorf("a test can have at most 300 parameters"));return}
 		for i:=range t.Values{
 			if len(t.Values[i].Path)<1||len(t.Values[i].Path)>3{badRequest(w,fmt.Errorf("each test parameter path must have one to three levels"));return}
 			for j:=range t.Values[i].Path{t.Values[i].Path[j]=cleanText(t.Values[i].Path[j],100);if t.Values[i].Path[j]==""{badRequest(w,fmt.Errorf("test parameter path parts cannot be empty"));return}}
 			t.Values[i].Value=cleanText(t.Values[i].Value,200);if t.Values[i].Value==""{badRequest(w,fmt.Errorf("test parameter result is required"));return}
 			t.Values[i].Reference=cleanText(t.Values[i].Reference,200)
 		}
-		id,err:=newUUID();if err!=nil{serverError(w,err);return};t.ID=id;t.UserID=session.UserID
+		id,err:=newUUID();if err!=nil{serverError(w,err);return};t.ID=id;t.UserID=session.UserID;t.Completed=len(t.Values)>0;if t.Values==nil{t.Values=make([]TestParameter,0)}
 		err=s.store.update(func(db *Database)error{if t.VisitID!=""{v,ok:=db.Visits[t.VisitID];if !ok||v.UserID!=session.UserID{return fmt.Errorf("visit is not yours")}};if t.ProblemID!=""{p,ok:=db.Problems[t.ProblemID];if !ok||p.UserID!=session.UserID{return fmt.Errorf("problem is not yours")}};db.Tests[id]=t;return nil})
 		if err!=nil{badRequest(w,err);return};writeJSON(w,http.StatusCreated,t)
 	default:methodNotAllowed(w)
 	}
+}
+
+func (s *Server) test(w http.ResponseWriter,r *http.Request) {
+	if r.Method!=http.MethodPost{methodNotAllowed(w);return}
+	session,ok:=s.session(w,r,true);if !ok{unauthorized(w);return}
+	id:=strings.TrimPrefix(r.URL.Path,"/api/tests/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
+	var in struct{Completed *bool `json:"completed"`}
+	if err:=readJSON(w,r,&in);err!=nil{badRequest(w,err);return}
+	if in.Completed==nil{badRequest(w,fmt.Errorf("completed status is required"));return}
+	var updated Test
+	err:=s.store.update(func(db *Database)error{t,ok:=db.Tests[id];if !ok||t.UserID!=session.UserID{return errNotFound};t.Completed=*in.Completed;db.Tests[id]=t;updated=t;return nil})
+	if err!=nil{notFound(w);return}
+	writeJSON(w,http.StatusOK,updated)
 }
 
 func (s *Server) medicines(w http.ResponseWriter,r *http.Request) {
@@ -337,6 +353,29 @@ func (s *Server) medicines(w http.ResponseWriter,r *http.Request) {
 	}
 }
 
+func (s *Server) medicine(w http.ResponseWriter,r *http.Request) {
+	if r.Method!=http.MethodPost{methodNotAllowed(w);return}
+	session,ok:=s.session(w,r,true);if !ok{unauthorized(w);return}
+	id:=strings.TrimPrefix(r.URL.Path,"/api/medicines/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
+	var in struct{Date string `json:"date"`;ScheduleIndex *int `json:"schedule_index"`;Completed *bool `json:"completed"`}
+	if err:=readJSON(w,r,&in);err!=nil{badRequest(w,err);return}
+	day,err:=time.Parse("2006-01-02",in.Date);if err!=nil{badRequest(w,fmt.Errorf("a valid occurrence date is required"));return}
+	if in.ScheduleIndex==nil||in.Completed==nil{badRequest(w,fmt.Errorf("schedule index and completed status are required"));return}
+	var updated Medicine
+	err=s.store.update(func(db *Database)error{
+		m,ok:=db.Medicines[id];if !ok||m.UserID!=session.UserID{return errNotFound}
+		index:=*in.ScheduleIndex
+		if index<0||index>=len(m.Schedules)||!scheduleOn(m.Schedules[index],day){return fmt.Errorf("occurrence is not in this medicine's schedule")}
+		occurrence:=fmt.Sprintf("%d:%s",index,day.Format("2006-01-02"))
+		found:=false
+		for i,value:=range m.CompletedOccurrences{if value==occurrence{found=true;if !*in.Completed{m.CompletedOccurrences=append(m.CompletedOccurrences[:i],m.CompletedOccurrences[i+1:]...)};break}}
+		if *in.Completed&&!found{m.CompletedOccurrences=append(m.CompletedOccurrences,occurrence)}
+		m.Count=medicineCount(m.Schedules);db.Medicines[id]=m;updated=m;return nil
+	})
+	if err==errNotFound{notFound(w);return};if err!=nil{badRequest(w,err);return}
+	writeJSON(w,http.StatusOK,updated)
+}
+
 func (s *Server) calendar(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodGet{methodNotAllowed(w);return};session,ok:=s.session(w,r,false);if !ok{unauthorized(w);return}
 	from,err:=time.Parse("2006-01-02",r.URL.Query().Get("from"));if err!=nil{from=time.Now().UTC().Truncate(24*time.Hour)}
@@ -344,9 +383,9 @@ func (s *Server) calendar(w http.ResponseWriter,r *http.Request) {
 	if to.Before(from)||to.Sub(from)>366*24*time.Hour{badRequest(w,fmt.Errorf("calendar range must be at most one year"));return}
 	events := make([]map[string]any, 0)
 	err=s.store.view(func(db Database)error{
-		for _,v:=range db.Visits{if v.UserID==session.UserID&&!v.At.Before(from)&&v.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"appointment","at":v.At,"title":v.Doctor,"id":v.ID})}}
-		for _,t:=range db.Tests{if t.UserID==session.UserID&&!t.At.Before(from)&&t.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"test","at":t.At,"title":t.Name,"id":t.ID})}}
-		for _,m:=range db.Medicines{if m.UserID!=session.UserID{continue};for _,sc:=range m.Schedules{for d:=from;!d.After(to);d=d.AddDate(0,0,1){if scheduleOn(sc,d){events=append(events,map[string]any{"type":"medicine","at":d.Format("2006-01-02")+"T"+sc.Time+":00Z","title":m.Name,"dose":sc.Dose,"id":m.ID})}}}}
+		for _,v:=range db.Visits{if v.UserID==session.UserID&&!v.At.Before(from)&&v.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"appointment","at":v.At,"title":v.Doctor,"id":v.ID,"completed":v.Completed})}}
+		for _,t:=range db.Tests{if t.UserID==session.UserID&&!t.At.Before(from)&&t.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"test","at":t.At,"title":t.Name,"id":t.ID,"completed":t.Completed||len(t.Values)>0,"has_results":len(t.Values)>0})}}
+		for _,m:=range db.Medicines{if m.UserID!=session.UserID{continue};for index,sc:=range m.Schedules{for d:=from;!d.After(to);d=d.AddDate(0,0,1){if scheduleOn(sc,d){occurrence:=fmt.Sprintf("%d:%s",index,d.Format("2006-01-02"));completed:=false;for _,value:=range m.CompletedOccurrences{if value==occurrence{completed=true;break}};events=append(events,map[string]any{"type":"medicine","at":d.Format("2006-01-02")+"T"+sc.Time+":00Z","title":m.Name,"dose":sc.Dose,"id":m.ID,"schedule_index":index,"occurrence_date":d.Format("2006-01-02"),"completed":completed})}}}}
 		return nil
 	})
 	if err!=nil{serverError(w,err);return};sort.Slice(events,func(i,j int)bool{return eventTime(events[i]["at"]).Before(eventTime(events[j]["at"]))});writeJSON(w,http.StatusOK,events)
