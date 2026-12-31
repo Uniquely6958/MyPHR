@@ -383,8 +383,8 @@ func (s *Server) calendar(w http.ResponseWriter,r *http.Request) {
 	if to.Before(from)||to.Sub(from)>366*24*time.Hour{badRequest(w,fmt.Errorf("calendar range must be at most one year"));return}
 	events := make([]map[string]any, 0)
 	err=s.store.view(func(db Database)error{
-		for _,v:=range db.Visits{if v.UserID==session.UserID&&!v.At.Before(from)&&v.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"appointment","at":v.At,"title":v.Doctor,"id":v.ID,"completed":v.Completed})}}
-		for _,t:=range db.Tests{if t.UserID==session.UserID&&!t.At.Before(from)&&t.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"test","at":t.At,"title":t.Name,"id":t.ID,"completed":t.Completed||len(t.Values)>0,"has_results":len(t.Values)>0})}}
+		for _,v:=range db.Visits{if v.UserID==session.UserID&&!v.At.Before(from)&&v.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"appointment","at":v.At,"title":v.Doctor,"id":v.ID,"completed":v.Completed,"notes":v.Notes,"questions":v.Questions})}}
+		for _,t:=range db.Tests{if t.UserID==session.UserID&&!t.At.Before(from)&&t.At.Before(to.AddDate(0,0,1)){events=append(events,map[string]any{"type":"test","at":t.At,"title":t.Name,"id":t.ID,"completed":t.Completed||len(t.Values)>0,"has_results":len(t.Values)>0,"values":t.Values})}}
 		for _,m:=range db.Medicines{if m.UserID!=session.UserID{continue};for index,sc:=range m.Schedules{for d:=from;!d.After(to);d=d.AddDate(0,0,1){if scheduleOn(sc,d){occurrence:=fmt.Sprintf("%d:%s",index,d.Format("2006-01-02"));completed:=false;for _,value:=range m.CompletedOccurrences{if value==occurrence{completed=true;break}};events=append(events,map[string]any{"type":"medicine","at":d.Format("2006-01-02")+"T"+sc.Time+":00Z","title":m.Name,"dose":sc.Dose,"id":m.ID,"schedule_index":index,"occurrence_date":d.Format("2006-01-02"),"completed":completed})}}}}
 		return nil
 	})
