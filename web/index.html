@@ -86,7 +86,7 @@ async function flowchartView(){
     events.sort((a,b)=>new Date(a.at)-new Date(b.at));
     return {problem:p,events:events.length?events:[{at:p.created_at,type:"Problem created",text:"No updates recorded yet."}]};
   });
-  content.innerHTML=`<h1>Flowchart</h1>${filterMarkup}<p class="flowchart-hint">Problems are ordered by creation date; each history reads left to right. Scroll horizontally or drag the canvas to pan. Click a test, visit, or prescription node to open it.</p><div class="flowchart-viewport" id="flowchartViewport" role="region" tabindex="0" aria-label="Scrollable problem history flowchart"><canvas class="flowchart-canvas" id="flowchartCanvas" aria-label="Problem history flowchart" role="img">Your problems and updates appear here in chronological order.</canvas></div><div class="flowchart-tooltip" id="flowTooltip" role="tooltip" hidden></div>`;
+  content.innerHTML=`<h1>Flowchart</h1>${filterMarkup}<p class="flowchart-hint">Problems are ordered by creation date; each history reads left to right. Scroll horizontally or drag the canvas to pan. Click a test, visit, prescription, or Add update control to interact.</p><div class="flowchart-viewport" id="flowchartViewport" role="region" tabindex="0" aria-label="Scrollable problem history flowchart"><canvas class="flowchart-canvas" id="flowchartCanvas" aria-label="Problem history flowchart" role="img">Your problems and updates appear here in chronological order.</canvas></div><dialog class="problem-dialog" id="flowUpdateDialog" aria-labelledby="flowUpdateTitle"><div class="dialog-heading"><h2 id="flowUpdateTitle">Add problem update</h2><button class="secondary" type="button" id="closeFlowUpdate" aria-label="Close dialog">Close</button></div><form id="flowUpdateForm">${textarea("What changed?","text","Describe your latest symptoms or progress")}<div class="row"><button type="button" class="secondary" id="cancelFlowUpdate">Cancel</button><button>Save update</button></div></form></dialog><div class="flowchart-tooltip" id="flowTooltip" role="tooltip" hidden></div>`;
   content.querySelectorAll("[data-flow-filter]").forEach(b=>b.onclick=()=>{cache.flowFilter=b.dataset.flowFilter;render()});
   const viewport=$("#flowchartViewport");
   const canvas=$("#flowchartCanvas"),ctx=canvas.getContext("2d");
@@ -125,6 +125,10 @@ async function flowchartView(){
     statusTargets.push({x:statusX,y:statusY,r:9,text:problem.resolved?"Inactive":"Active"});
     ctx.fillStyle="#d5eaff";ctx.font="12px system-ui, sans-serif";
     wrapText((problem.tags||[]).join(" · "),22,rowY+62,eventStartX-42,16,3);
+    const updateButton={x:22,y:rowY+140,w:150,h:34,problemID:problem.id};
+    roundRect(updateButton.x,updateButton.y,updateButton.w,updateButton.h,8,"#d4f0ff","#91c9e8");
+    ctx.fillStyle="#0b5278";ctx.font="600 13px system-ui, sans-serif";ctx.fillText("+ Add update",updateButton.x+14,updateButton.y+9);
+    hitTargets.push({...updateButton,type:"add-update"});
     const firstX=eventStartX,cardY=rowY+14,centerY=cardY+cardHeight/2;
     if(events.length>1){
       ctx.strokeStyle="#bfe7ff";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(firstX+cardWidth/2,centerY);
@@ -167,7 +171,22 @@ async function flowchartView(){
     if(target.type==="Doctor visit"){cache.doctor=target.doctor;currentView="doctor";render()}
     if(target.type==="Test"){cache.selectedTestId=target.id;currentView="tests";renderNav();render().then(()=>document.getElementById("test-"+cache.selectedTestId)?.scrollIntoView({behavior:"smooth"}))}
     if(target.type==="Prescription"){cache.selectedMedicineId=target.id;currentView="medicines";renderNav();render().then(()=>document.getElementById("medicine-"+cache.selectedMedicineId)?.scrollIntoView({behavior:"smooth"}))}
+    if(target.type==="add-update"){const dialog=$("#flowUpdateDialog"),form=$("#flowUpdateForm");form.dataset.problemId=target.problemID;form.reset();dialog.showModal();form.elements.text.focus()}
   });
+  const updateDialog=$("#flowUpdateDialog");
+  $("#closeFlowUpdate").onclick=()=>updateDialog.close();
+  $("#cancelFlowUpdate").onclick=()=>updateDialog.close();
+  updateDialog.onclick=e=>{if(e.target===updateDialog)updateDialog.close()};
+  $("#flowUpdateForm").onsubmit=async e=>{
+    e.preventDefault();
+    const form=e.target,text=form.elements.text.value.trim();
+    if(!text)return;
+    try{
+      await api(`/api/problems/${form.dataset.problemId}`,{method:"POST",body:JSON.stringify({text})});
+      updateDialog.close();
+      await render();
+    }catch(error){alert(error.message)}
+  };
   viewport.addEventListener("wheel",e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){viewport.scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
   viewport.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){viewport.scrollLeft+=e.key==="ArrowRight"?220:-220;e.preventDefault()}});
 }
