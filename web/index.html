@@ -60,8 +60,8 @@ async function refresh(){
 function renderNav(){$("#nav").innerHTML=views.map(([id,label])=>`<button class="${currentView===id?"active":""}" data-view="${id}">${label}</button>`).join("")+`<button class="${currentView==="medicines"?"active":""}" data-view="medicines">Medicines</button>`;$("#nav").querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{currentView=b.dataset.view;renderNav();render()})}
 async function render(){content.innerHTML="<p>Loading…</p>";try{if(currentView==="problems")await problemsView();else if(currentView==="flowchart")await flowchartView();else if(currentView==="calendar")await calendarView();else if(currentView==="tests")await testsView();else if(currentView==="doctors")await doctorsView();else if(currentView==="users")await usersView();else await medicinesView()}catch(e){content.innerHTML=`<div class="card">${message(e)}</div>`}}
 async function problemsView(){
-  const [activeResponse,archivedResponse]=await Promise.all([api("/api/problems"),api("/api/problems?archived=true")]),active=asList(activeResponse,"active problems"),archived=asList(archivedResponse,"archived problems");cache.problems=[...active,...archived];
-  content.innerHTML=`<div class="row"><h1>Problems & symptoms</h1><button id="newProblem">+ New problem</button></div><dialog class="problem-dialog" id="problemDialog" aria-labelledby="problemDialogTitle"><div class="dialog-heading"><h2 id="problemDialogTitle">Start a problem</h2><button class="secondary" type="button" id="closeProblem" aria-label="Close dialog">Close</button></div><form id="problemForm">${field("Short title","title","e.g. recurring headaches")}${field("Tags (comma separated)","tags","sleep, headaches")}${textarea("What are you experiencing?","entry")}<div class="row"><button type="button" class="secondary" id="cancelProblem">Cancel</button><button>Save problem</button></div></form></dialog><section><h2>Active</h2>${active.length?active.map(problemCard).join(""):`<div class="card muted">No active problems recorded.</div>`}<details class="card"><summary>Archived (${archived.length})</summary>${archived.map(problemCard).join("")||"<p class=muted>Nothing archived.</p>"}</details></section>`;
+  const [activeResponse,archivedResponse,doctorResponse]=await Promise.all([api("/api/problems"),api("/api/problems?archived=true"),api("/api/doctors")]),active=asList(activeResponse,"active problems"),archived=asList(archivedResponse,"archived problems");cache.problems=[...active,...archived];cache.doctors=asList(doctorResponse,"doctors");
+  content.innerHTML=`<div class="row"><h1>Problems & symptoms</h1><button id="newProblem">+ New problem</button></div><dialog class="problem-dialog" id="problemDialog" aria-labelledby="problemDialogTitle"><div class="dialog-heading"><h2 id="problemDialogTitle">Start a problem</h2><button class="secondary" type="button" id="closeProblem" aria-label="Close dialog">Close</button></div><form id="problemForm">${field("Short title","title","e.g. recurring headaches")}${field("Tags (comma separated)","tags","sleep, headaches")}${textarea("What are you experiencing?","entry")}<div class="row"><button type="button" class="secondary" id="cancelProblem">Cancel</button><button>Save problem</button></div></form></dialog>${problemUpdateDialogMarkup()}<dialog class="problem-dialog" id="problemVisitDialog" aria-labelledby="problemVisitTitle"><div class="dialog-heading"><h2 id="problemVisitTitle">Add doctor's visit</h2><button class="secondary" type="button" id="closeProblemVisit" aria-label="Close dialog">Close</button></div><p id="problemVisitProblem" class="muted"></p><form id="problemVisitForm">${doctorSelect()}${field("Date and time","at","","datetime-local")}${textarea("Questions (one per line)","questions","What should I ask?")}${textarea("Answers (one per line, in question order)","answers","Answer to each question")}${textarea("Doctor's notes","notes","Notes from the visit")}<div class="row"><button type="button" class="secondary" id="cancelProblemVisit">Cancel</button><button ${cache.doctors.length?"":"disabled"}>Save visit</button></div></form>${cache.doctors.length?"":`<p class="muted">Add a doctor profile before recording a visit. <button type="button" class="secondary" id="addDoctorFromProblems">Go to Doctors</button></p>`}</dialog><section><h2>Active</h2>${active.length?active.map(problemCard).join(""):`<div class="card muted">No active problems recorded.</div>`}<details class="card"><summary>Archived (${archived.length})</summary>${archived.map(problemCard).join("")||"<p class=muted>Nothing archived.</p>"}</details></section>`;
   const dialog=$("#problemDialog"),closeDialog=()=>dialog.close();
   $("#newProblem").onclick=()=>dialog.showModal();
   $("#closeProblem").onclick=closeDialog;
@@ -70,8 +70,17 @@ async function problemsView(){
   $("#problemForm").onsubmit=async e=>{e.preventDefault();const d=formData(e.target);try{await api("/api/problems",{method:"POST",body:JSON.stringify({title:d.title,tags:d.tags.split(","),entries:[{text:d.entry}]})});dialog.close();await render()}catch(err){alert(err.message)}};
   content.querySelectorAll("[data-problem]").forEach(b=>b.onclick=()=>{cache.selected=b.dataset.problem;currentView="flowchart";renderNav();render()});
   content.querySelectorAll("[data-resolve]").forEach(b=>b.onclick=async()=>{try{await api("/api/problems/"+b.dataset.resolve,{method:"POST",body:JSON.stringify({resolved:true})});await render()}catch(e){alert(e.message)}});
+  content.querySelectorAll("[data-add-update]").forEach(b=>b.onclick=()=>openProblemUpdate(b.dataset.addUpdate));
+  content.querySelectorAll("[data-add-visit]").forEach(b=>b.onclick=()=>openProblemVisit(b.dataset.addVisit));
+  bindProblemUpdateDialog();
+  bindProblemVisitDialog();
 }
-function problemCard(p){return `<article class="card"><div class="row problem-card-heading"><button class="secondary problem-title" data-problem="${esc(p.id)}">${esc(p.title)}</button>${p.resolved?"<span class=pill>Archived</span>":`<button class="resolve-problem" data-resolve="${esc(p.id)}">Resolve</button>`}</div><p class="muted small">${date(p.created_at)}</p><p>${(p.tags||[]).map(t=>`<span class=pill>${esc(t)}</span>`).join("")}</p>${esc(p.entries?.[0]?.text||"")}</article>`}
+function problemCard(p){return `<article class="card"><div class="row problem-card-heading"><button class="secondary problem-title" data-problem="${esc(p.id)}">${esc(p.title)}</button>${p.resolved?"<span class=pill>Archived</span>":`<button class="resolve-problem" data-resolve="${esc(p.id)}">Resolve</button>`}</div><p class="muted small">${date(p.created_at)}</p><p>${(p.tags||[]).map(t=>`<span class=pill>${esc(t)}</span>`).join("")}</p>${esc(p.entries?.[0]?.text||"")}<div class="row"><button type="button" class="secondary" data-add-update="${esc(p.id)}">+ Post update</button><button type="button" data-add-visit="${esc(p.id)}">+ Add doctor's visit</button></div></article>`}
+function problemUpdateDialogMarkup(){return `<dialog class="problem-dialog" id="flowUpdateDialog" aria-labelledby="flowUpdateTitle"><div class="dialog-heading"><h2 id="flowUpdateTitle">Add problem update</h2><button class="secondary" type="button" data-close-update aria-label="Close dialog">Close</button></div><form id="flowUpdateForm">${textarea("What changed?","text","Describe your latest symptoms or progress")}<div class="row"><button type="button" class="secondary" data-close-update>Cancel</button><button>Save update</button></div></form></dialog>`}
+function openProblemUpdate(problemID){const dialog=$("#flowUpdateDialog"),form=$("#flowUpdateForm");form.dataset.problemId=problemID;form.reset();form.elements.text.required=true;dialog.showModal();form.elements.text.focus()}
+function bindProblemUpdateDialog(){const dialog=$("#flowUpdateDialog"),form=$("#flowUpdateForm");dialog.querySelectorAll("[data-close-update]").forEach(button=>button.onclick=()=>dialog.close());dialog.onclick=e=>{if(e.target===dialog)dialog.close()};form.onsubmit=async e=>{e.preventDefault();const text=form.elements.text.value.trim();if(!text)return;try{await api(`/api/problems/${form.dataset.problemId}`,{method:"POST",body:JSON.stringify({text})});dialog.close();await render()}catch(error){alert(error.message)}}}
+function openProblemVisit(problemID){const dialog=$("#problemVisitDialog"),form=$("#problemVisitForm"),problem=cache.problems.find(p=>p.id===problemID);form.dataset.problemId=problemID;form.reset();$("#problemVisitProblem").textContent=problem?`Linked to: ${problem.title}`:"";dialog.showModal();form.elements.doctor_id.focus()}
+function bindProblemVisitDialog(){const dialog=$("#problemVisitDialog"),form=$("#problemVisitForm");$("#closeProblemVisit").onclick=()=>dialog.close();$("#cancelProblemVisit").onclick=()=>dialog.close();dialog.onclick=e=>{if(e.target===dialog)dialog.close()};$("#addDoctorFromProblems")?.addEventListener("click",()=>{dialog.close();currentView="doctors";renderNav();render()});form.onsubmit=async e=>{e.preventDefault();const d=formData(form),questions=d.questions.split("\n").map(text=>text.trim()).filter(Boolean),answers=d.answers.split("\n");try{await api("/api/visits",{method:"POST",body:JSON.stringify({doctor_id:d.doctor_id,at:d.at?new Date(d.at).toISOString():undefined,problem_ids:[form.dataset.problemId],notes:d.notes,questions:questions.map((text,index)=>({text,answer:answers[index]||""}))})});dialog.close();await render()}catch(error){alert(error.message)}}}
 async function flowchartView(){
   const [activeResponse,archivedResponse,visitResponse,testResponse,medicineResponse]=await Promise.all([api("/api/problems"),api("/api/problems?archived=true"),api("/api/visits"),api("/api/tests"),api("/api/medicines")]);
   const problems=[...asList(activeResponse,"active problems"),...asList(archivedResponse,"archived problems")].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
@@ -84,13 +93,13 @@ async function flowchartView(){
   const eventGroups=visibleProblems.map(p=>{
     const relatedVisits=visits.filter(v=>v.problem_ids?.includes(p.id));
     const events=(p.entries||[]).map(e=>({at:e.at,type:"Update",text:e.text}));
-    relatedVisits.forEach(v=>events.push({at:v.at,type:"Doctor visit",doctor:v.doctor,text:[v.notes,...(v.questions||[]).map(q=>`Q: ${q.text} · A: ${q.answer||"not recorded"}`)].filter(Boolean).join(" | ")||"Visit recorded"}));
+    relatedVisits.forEach(v=>events.push({at:v.at,type:"Doctor visit",id:v.id,doctor:v.doctor,visit:v,medicines:medicines.filter(m=>m.visit_id===v.id),text:[v.notes,...(v.questions||[]).map(q=>`Q: ${q.text} · A: ${q.answer||"not recorded"}`)].filter(Boolean).join(" | ")||"Visit recorded"}));
     tests.filter(t=>t.problem_id===p.id||relatedVisits.some(v=>v.id===t.visit_id)).forEach(t=>events.push({at:t.at,type:"Test",id:t.id,text:`${t.name} · ${t.values.map(x=>`${x.path.join(" / ")}: ${x.value} ${x.unit||""}`).join(", ")}`}));
     medicines.filter(m=>relatedVisits.some(v=>v.id===m.visit_id)).forEach(m=>events.push({at:relatedVisits.find(v=>v.id===m.visit_id).at,type:"Prescription",id:m.id,text:`${m.name} · ${m.count} scheduled doses`}));
     events.sort((a,b)=>new Date(a.at)-new Date(b.at));
     return {problem:p,events:events.length?events:[{at:p.created_at,type:"Problem created",text:"No updates recorded yet."}]};
   });
-  content.innerHTML=`<h1>Flowchart</h1>${filterMarkup}<p class="flowchart-hint">Problems are ordered by creation date; each history reads left to right. Scroll horizontally or drag the canvas to pan. Click a test, visit, prescription, or Add update control to interact.</p><div class="flowchart-viewport" id="flowchartViewport" role="region" tabindex="0" aria-label="Scrollable problem history flowchart"><canvas class="flowchart-canvas" id="flowchartCanvas" aria-label="Problem history flowchart" role="img">Your problems and updates appear here in chronological order.</canvas></div><dialog class="problem-dialog" id="flowUpdateDialog" aria-labelledby="flowUpdateTitle"><div class="dialog-heading"><h2 id="flowUpdateTitle">Add problem update</h2><button class="secondary" type="button" id="closeFlowUpdate" aria-label="Close dialog">Close</button></div><form id="flowUpdateForm">${textarea("What changed?","text","Describe your latest symptoms or progress")}<div class="row"><button type="button" class="secondary" id="cancelFlowUpdate">Cancel</button><button>Save update</button></div></form></dialog><div class="flowchart-tooltip" id="flowTooltip" role="tooltip" hidden></div>`;
+  content.innerHTML=`<h1>Flowchart</h1>${filterMarkup}<p class="flowchart-hint">Problems are ordered by creation date; each history reads left to right. Scroll horizontally or drag the canvas to pan. Click a test, visit, prescription, or Add update control to interact.</p><div class="flowchart-viewport" id="flowchartViewport" role="region" tabindex="0" aria-label="Scrollable problem history flowchart"><canvas class="flowchart-canvas" id="flowchartCanvas" aria-label="Problem history flowchart" role="img">Your problems and updates appear here in chronological order.</canvas></div>${problemUpdateDialogMarkup()}<dialog class="problem-dialog" id="flowVisitDialog" aria-labelledby="flowVisitTitle"><div id="flowVisitDialogBody"></div></dialog><div class="flowchart-tooltip" id="flowTooltip" role="tooltip" hidden></div>`;
   content.querySelectorAll("[data-flow-filter]").forEach(b=>b.onclick=()=>{cache.flowFilter=b.dataset.flowFilter;render()});
   const viewport=$("#flowchartViewport");
   const canvas=$("#flowchartCanvas"),ctx=canvas.getContext("2d");
@@ -147,8 +156,8 @@ async function flowchartView(){
       ctx.fillStyle="#547184";ctx.font="12px system-ui, sans-serif";
       const at=event.at?new Date(event.at).toLocaleString():"";ctx.fillText(at,x+14,y+39,cardWidth-28);
       ctx.fillStyle="#213c50";ctx.font="13px system-ui, sans-serif";wrapText(event.text,x+14,y+64,cardWidth-28,18,5);
-      const action=event.type==="Test"?"Open test":event.type==="Doctor visit"?"View doctor":event.type==="Prescription"?"Open medicine":"";
-      if(action){ctx.fillStyle="#12658e";ctx.font="600 12px system-ui, sans-serif";ctx.fillText(action,x+14,y+142);hitTargets.push({x,y,w:cardWidth,h:cardHeight,type:event.type,id:event.id,doctor:event.doctor})}
+      const action=event.type==="Test"?"Open test":event.type==="Doctor visit"?"Edit visit":event.type==="Prescription"?"Open medicine":"";
+      if(action){ctx.fillStyle="#12658e";ctx.font="600 12px system-ui, sans-serif";ctx.fillText(action,x+14,y+142);hitTargets.push({x,y,w:cardWidth,h:cardHeight,type:event.type,id:event.id,doctor:event.doctor,visit:event.visit})}
     });
     for(let i=0;i<events.length-1;i++){
       const arrowX=firstX+(i+1)*cardWidth+i*cardGap+cardGap/2;
@@ -172,27 +181,44 @@ async function flowchartView(){
     if(moved){e.preventDefault();moved=false;return}
     const rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top,target=hitTargets.find(item=>x>=item.x&&x<=item.x+item.w&&y>=item.y&&y<=item.y+item.h);
     if(!target)return;
-    if(target.type==="Doctor visit")openDoctorByName(target.doctor);
+    if(target.type==="Doctor visit")openVisitEditor(target.visit,target.medicines);
     if(target.type==="Test"){cache.selectedTestId=target.id;currentView="tests";renderNav();render().then(()=>document.getElementById("test-"+cache.selectedTestId)?.scrollIntoView({behavior:"smooth"}))}
     if(target.type==="Prescription"){cache.selectedMedicineId=target.id;currentView="medicines";renderNav();render().then(()=>document.getElementById("medicine-"+cache.selectedMedicineId)?.scrollIntoView({behavior:"smooth"}))}
-    if(target.type==="add-update"){const dialog=$("#flowUpdateDialog"),form=$("#flowUpdateForm");form.dataset.problemId=target.problemID;form.reset();dialog.showModal();form.elements.text.focus()}
+    if(target.type==="add-update")openProblemUpdate(target.problemID);
   });
-  const updateDialog=$("#flowUpdateDialog");
-  $("#closeFlowUpdate").onclick=()=>updateDialog.close();
-  $("#cancelFlowUpdate").onclick=()=>updateDialog.close();
-  updateDialog.onclick=e=>{if(e.target===updateDialog)updateDialog.close()};
-  $("#flowUpdateForm").onsubmit=async e=>{
+  bindProblemUpdateDialog();
+  viewport.addEventListener("wheel",e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){viewport.scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
+  viewport.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){viewport.scrollLeft+=e.key==="ArrowRight"?220:-220;e.preventDefault()}});
+}
+function openVisitEditor(visit,medicines=[],refreshOnClose=false){
+  if(!visit)return;
+  const body=$("#flowVisitDialogBody"),questions=visit.questions||[];
+  body.innerHTML=`<div class="dialog-heading"><h2 id="flowVisitTitle">Visit with ${esc(visit.doctor)}</h2><button class="secondary" type="button" data-close-visit aria-label="Close dialog">Close</button></div><p class="muted small">${date(visit.at)}</p><form id="flowVisitForm"><label class="field">Doctor's notes<textarea name="notes">${esc(visit.notes||"")}</textarea></label><h3>Questions and answers</h3>${questions.length?questions.map((question,index)=>`<label class="field">${esc(question.text)}<textarea name="answer_${index}" placeholder="Answer">${esc(question.answer||"")}</textarea></label>`).join(""):`<p class="muted">No questions were recorded for this visit.</p>`}<div class="row"><button type="button" class="secondary" data-close-visit>Cancel</button><button>Save changes</button></div></form><section><h3>Prescribed medicines (${medicines.length})</h3>${medicines.length?medicines.map(m=>`<article class="card"><strong>${esc(m.name)}</strong> <span class="pill">${m.count} scheduled doses</span><p>${m.schedules.map(s=>`${esc(s.dose)} · ${esc(s.time)} · every ${esc(s.interval||1)} ${esc(s.every)} · ${esc(s.start.slice(0,10))} to ${esc(s.end.slice(0,10))}`).join("<br>")}</p></article>`).join(""):`<p class="muted">No medicines recorded for this visit.</p>`}<form id="visitMedicineForm"><h3>Add prescribed medicine</h3>${field("Medicine","name","Medicine name")}<div id="visitMedicineScheduleRows">${scheduleRow()}</div><button type="button" class="secondary" id="addVisitMedicineSchedule">Add schedule row</button> <button>Add medicine</button></form></section>`;
+  const dialog=$("#flowVisitDialog"),form=$("#flowVisitForm");
+  const close=()=>{dialog.close();if(refreshOnClose)render()};
+  body.querySelectorAll("[data-close-visit]").forEach(button=>button.onclick=close);
+  dialog.onclick=e=>{if(e.target===dialog)close()};
+  form.onsubmit=async e=>{
     e.preventDefault();
-    const form=e.target,text=form.elements.text.value.trim();
-    if(!text)return;
+    const values=formData(form);
     try{
-      await api(`/api/problems/${form.dataset.problemId}`,{method:"POST",body:JSON.stringify({text})});
-      updateDialog.close();
+      await api(`/api/visits/${visit.id}`,{method:"POST",body:JSON.stringify({notes:values.notes,questions:questions.map((question,index)=>({...question,answer:values[`answer_${index}`]||""}))})});
+      dialog.close();
       await render();
     }catch(error){alert(error.message)}
   };
-  viewport.addEventListener("wheel",e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){viewport.scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
-  viewport.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){viewport.scrollLeft+=e.key==="ArrowRight"?220:-220;e.preventDefault()}});
+  const medicineForm=$("#visitMedicineForm");
+  requireScheduleInputs(medicineForm);
+  $("#addVisitMedicineSchedule").onclick=()=>{ $("#visitMedicineScheduleRows").insertAdjacentHTML("beforeend",scheduleRow());requireScheduleInputs(medicineForm) };
+  medicineForm.onsubmit=async e=>{
+    e.preventDefault();
+    const data=formData(medicineForm);
+    try{
+      const saved=await api("/api/medicines",{method:"POST",body:JSON.stringify({name:data.name,visit_id:visit.id,schedules:collectSchedules(medicineForm)})});
+      openVisitEditor(visit,[...medicines,saved],true);
+    }catch(error){alert(error.message)}
+  };
+  if(!dialog.open)dialog.showModal();
 }
 async function calendarView(){
   const [active,archived,visits,doctors]=await Promise.all([api("/api/problems"),api("/api/problems?archived=true"),api("/api/visits"),api("/api/doctors")]);cache.problems=[...active,...archived];cache.visits=visits;cache.doctors=asList(doctors,"doctors");
@@ -205,8 +231,10 @@ async function loadCalendar(){
 }
 async function saveVisit(e){e.preventDefault();const d=formData(e.target),qs=d.questions.split("\n").map(x=>x.trim()).filter(Boolean),ans=d.answers.split("\n"),problemIDs=[...e.target.elements.problem_ids.selectedOptions].map(x=>x.value).filter(Boolean);try{await api("/api/visits",{method:"POST",body:JSON.stringify({doctor_id:d.doctor_id,at:d.at?new Date(d.at).toISOString():undefined,problem_ids:problemIDs,notes:d.notes,questions:qs.map((text,i)=>({text,answer:ans[i]||""}))})});e.target.reset();await loadCalendar()}catch(err){alert(err.message)}}
 function scheduleRow(){return `<fieldset class="card schedule-row"><legend>Schedule row</legend>${field("Dose","dose","e.g. 1 tablet")}${field("Time","time","08:00","time")}<div class="row"><label class="field">Start<input name="start" type="date" required></label><label class="field">End<input name="end" type="date" required></label></div><div class="row"><label class="field">Repeat<select name="every"><option value="day">Every day</option><option value="week">Every week</option><option value="month">Every month</option></select></label><label class="field">Interval<input name="interval" type="number" min="1" value="1"></label></div>${field("Weekdays (0 Sun–6 Sat; weekly only)","weekdays","e.g. 1,3,5")}${field("Dates (1–31; monthly only)","month_dates","e.g. 1,15")}</fieldset>`}
+function requireScheduleInputs(form){form.querySelectorAll('[name="dose"],[name="time"],[name="start"],[name="end"]').forEach(input=>input.required=true)}
+function collectSchedules(form){return [...form.querySelectorAll(".schedule-row")].map(row=>{const val=name=>row.querySelector(`[name="${name}"]`).value;const schedule={dose:val("dose"),time:val("time"),start:val("start")+"T00:00:00Z",end:val("end")+"T00:00:00Z",every:val("every"),interval:+val("interval")};if(val("weekdays"))schedule.weekdays=val("weekdays").split(",").map(Number);if(val("month_dates"))schedule.month_dates=val("month_dates").split(",").map(Number);return schedule})}
 function medicineForm(){return `<form id="calendarMedicine">${field("Medicine","name","Name")}${visitSelect()}<div id="scheduleRows">${scheduleRow()}</div><button type="button" class="secondary" id="addSchedule">Add schedule row</button> <button>Save medicine</button></form>`}
-async function saveMedicine(e){e.preventDefault();const d=formData(e.target),schedules=[...e.target.querySelectorAll(".schedule-row")].map(row=>{const val=n=>row.querySelector(`[name="${n}"]`).value;const schedule={dose:val("dose"),time:val("time"),start:val("start")+"T00:00:00Z",end:val("end")+"T00:00:00Z",every:val("every"),interval:+val("interval")};if(val("weekdays"))schedule.weekdays=val("weekdays").split(",").map(Number);if(val("month_dates"))schedule.month_dates=val("month_dates").split(",").map(Number);return schedule});try{const m=await api("/api/medicines",{method:"POST",body:JSON.stringify({name:d.name,visit_id:d.visit_id,schedules})});alert(`Saved. Total scheduled doses: ${m.count}`);e.target.reset();await loadCalendar()}catch(err){alert(err.message)}}
+async function saveMedicine(e){e.preventDefault();const d=formData(e.target),schedules=collectSchedules(e.target);try{const m=await api("/api/medicines",{method:"POST",body:JSON.stringify({name:d.name,visit_id:d.visit_id,schedules})});alert(`Saved. Total scheduled doses: ${m.count}`);e.target.reset();await loadCalendar()}catch(err){alert(err.message)}}
 async function testsView(){
   const [tests,active,archived,visits]=await Promise.all([api("/api/tests"),api("/api/problems"),api("/api/problems?archived=true"),api("/api/visits")]);cache.problems=[...active,...archived];cache.visits=visits;const latest={};tests.forEach(t=>t.values.forEach(v=>{const key=v.path.join(" / ");if(!latest[key]||new Date(latest[key].at)<new Date(t.at))latest[key]={...v,at:t.at,test:t.name}}));
   const entries=Object.entries(latest);if(cache.outsideFirst!==false)entries.sort((a,b)=>Number(outsideRange(b[1].value,b[1].reference))-Number(outsideRange(a[1].value,a[1].reference)));
